@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["alpine:latest", "alpine:edge"]
+        image: ["alpine:latest"]  # not edge: it has Python 3.15, which geoarrow does not support yet
         platform:
           - {runner: ubuntu-latest, target: x86_64}
           - {runner: ubuntu-24.04-arm, target: aarch64}

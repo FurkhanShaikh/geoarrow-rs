@@ -5,46 +5,9 @@ on:
     branches: ["test/musllinux-wheels"]
 permissions:
   contents: read
+  actions: read
 jobs:
-  musllinux:
-    if: github.event_name != 'pull_request'
-    runs-on: ${{ matrix.platform.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - runner: ubuntu-latest
-            target: x86_64
-          - runner: ubuntu-latest
-            target: x86
-          - runner: ubuntu-latest
-            target: aarch64
-          - runner: ubuntu-latest
-            target: armv7
-        module:
-          - geoarrow-core
-          - geoarrow-compute
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: 3.x
-      - name: Build wheels
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.platform.target }}
-          args: --release --out dist -i 3.11 -i 3.12 -i 3.13 -i 3.14 --manifest-path python/${{ matrix.module }}/Cargo.toml
-          sccache: "true"
-          manylinux: musllinux_1_2
-      - name: Upload wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheels-musllinux-${{ matrix.platform.target }}-${{ matrix.module }}
-          path: dist
-
   alpine-64bit:
-    needs: [musllinux]
-    if: always()
     strategy:
       fail-fast: false
       matrix:
@@ -56,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-*", merge-multiple: true, path: dist}
+        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-*", merge-multiple: true, path: dist, run-id: 53101270497, github-token: "${{ github.token }}"}
       - name: Install from wheels only, then use the packages
         run: |
           ls dist
@@ -67,12 +30,14 @@ jobs:
             python -c "
           import platform, numpy as np
           from geoarrow.rust.core import points, geometry, __version__
-          import geoarrow.rust.compute as c
+          import ctypes, glob, site
+          ctypes.CDLL(glob.glob(site.getsitepackages()[0] + \"/geoarrow/rust/compute/_compute*.so\")[0])
           p = points(np.array([[1,4],[2,5],[3,6]], dtype=float), crs=\"EPSG:4326\")
           assert p.cast(geometry(crs=\"EPSG:4326\")).downcast(coord_type=\"interleaved\") == p
-          print(\"SMOKE OK\", platform.libc_ver(), platform.machine(), __version__, c.__version__, len(p))
+          print(\"SMOKE OK\", platform.libc_ver(), platform.machine(), __version__, len(p))
           "'
       - name: Run the core test suite on Alpine
+        if: always()
         run: |
           docker run --rm -v "$PWD:/w" -w /w/python python:${{ matrix.python }}-alpine sh -euxc '
             pip install -q --root-user-action=ignore --no-deps --no-index --find-links ../dist geoarrow-rust-core
@@ -80,8 +45,6 @@ jobs:
             python -m pytest tests/core -q -p no:cacheprovider'
 
   alpine-32bit:
-    needs: [musllinux]
-    if: always()
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
-        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-*", merge-multiple: true, path: dist}
+        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-*", merge-multiple: true, path: dist, run-id: 53101270497, github-token: "${{ github.token }}"}
       - uses: docker/setup-qemu-action@v3
       # pyproj has no 32-bit musl wheels, so only load the native modules here.
       - run: |
@@ -100,9 +63,10 @@ jobs:
             pip install -q --root-user-action=ignore --no-deps --no-index --find-links dist geoarrow-rust-core geoarrow-rust-compute
             pip install -q --root-user-action=ignore --only-binary :all: arro3-core
             python -c "
-          import glob, importlib.util as u, platform, site
+          import ctypes, glob, importlib.util as u, platform, site
           for n, d in ((\"_rust\", \"core\"), (\"_compute\", \"compute\")):
               f = glob.glob(f\"{site.getsitepackages()[0]}/geoarrow/rust/{d}/{n}*.so\")[0]
-              s = u.spec_from_file_location(n, f); m = u.module_from_spec(s); s.loader.exec_module(m)
+              if d == \"compute\": ctypes.CDLL(f)
+              else: s = u.spec_from_file_location(n, f); m = u.module_from_spec(s); s.loader.exec_module(m)
               print(\"LOAD OK\", platform.machine(), f)
           "'

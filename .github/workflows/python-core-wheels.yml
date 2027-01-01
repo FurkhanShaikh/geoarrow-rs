@@ -39,36 +39,9 @@ jobs:
       - name: Run the core test suite on Alpine
         if: always()
         run: |
-          docker run --rm -v "$PWD:/w" -w /w/python python:${{ matrix.python }}-alpine sh -euxc '
+          docker run --rm -v "$PWD:/geoarrow-rs" -w /geoarrow-rs/python python:${{ matrix.python }}-alpine sh -euxc '
             pip install -q --root-user-action=ignore --no-deps --no-index --find-links ../dist geoarrow-rust-core
             # pyogrio (test-only, via geopandas) has no musl wheels: build it against the GDAL of Alpine
             apk add -q build-base gdal gdal-dev
             pip install -q --root-user-action=ignore --prefer-binary --only-binary "arro3-core,pyproj,numpy,pyarrow,shapely,pandas" "arro3-core>=0.5" pyproj numpy pyarrow shapely geopandas geodatasets geoarrow-types pytest
             python -m pytest tests/core -q -ra --tb=short -p no:cacheprovider'
-
-  alpine-32bit:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - {target: x86, docker: linux/386}
-          - {target: armv7, docker: linux/arm/v7}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v8
-        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-*", merge-multiple: true, path: dist, run-id: 53101270497, github-token: "${{ github.token }}"}
-      - uses: docker/setup-qemu-action@v3
-      # pyproj has no 32-bit musl wheels, so only load the native modules here.
-      - run: |
-          ls dist
-          docker run --rm --platform ${{ matrix.platform.docker }} -v "$PWD:/w" -w /w python:3.13-alpine sh -euxc '
-            pip install -q --root-user-action=ignore --no-deps --no-index --find-links dist geoarrow-rust-core geoarrow-rust-compute
-            pip install -q --root-user-action=ignore --only-binary :all: arro3-core
-            python -c "
-          import ctypes, glob, importlib.util as u, platform, site
-          for n, d in ((\"_rust\", \"core\"), (\"_compute\", \"compute\")):
-              f = glob.glob(f\"{site.getsitepackages()[0]}/geoarrow/rust/{d}/{n}*.so\")[0]
-              if d == \"compute\": ctypes.CDLL(f)
-              else: s = u.spec_from_file_location(n, f); m = u.module_from_spec(s); s.loader.exec_module(m)
-              print(\"LOAD OK\", platform.machine(), f)
-          "'

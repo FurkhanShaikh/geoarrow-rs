@@ -41,8 +41,10 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w/python python:${{ matrix.python }}-alpine sh -euxc '
             pip install -q --root-user-action=ignore --no-deps --no-index --find-links ../dist geoarrow-rust-core
-            pip install -q --root-user-action=ignore --only-binary :all: "arro3-core>=0.5" pyproj numpy pyarrow shapely geopandas geodatasets geoarrow-types pytest
-            python -m pytest tests/core -q -p no:cacheprovider'
+            # pyogrio (test-only, via geopandas) has no musl wheels: build it against the GDAL of Alpine
+            apk add -q build-base gdal gdal-dev
+            pip install -q --root-user-action=ignore --prefer-binary --only-binary "arro3-core,pyproj,numpy,pyarrow,shapely,pandas" "arro3-core>=0.5" pyproj numpy pyarrow shapely geopandas geodatasets geoarrow-types pytest
+            python -m pytest tests/core -q -ra --tb=short -p no:cacheprovider'
 
   alpine-32bit:
     strategy:

@@ -1,4 +1,4 @@
-# THROWAWAY: tests the musllinux job on a fork. Not for upstream.
+# THROWAWAY: tests the musllinux wheels on a fork. Not for upstream.
 name: Test musllinux wheels
 on:
   push:
@@ -7,41 +7,40 @@ permissions:
   contents: read
   actions: read
 jobs:
-  alpine-64bit:
+  plain-alpine:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.14"]
+        image: ["alpine:latest", "alpine:edge"]
         platform:
           - {runner: ubuntu-latest, target: x86_64}
           - {runner: ubuntu-24.04-arm, target: aarch64}
     runs-on: ${{ matrix.platform.runner }}
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-*", merge-multiple: true, path: dist, run-id: 53101270497, github-token: "${{ github.token }}"}
-      - name: Install from wheels only, then use the packages
+        with: {pattern: "wheels-musllinux-${{ matrix.platform.target }}-geoarrow-core", merge-multiple: true, path: dist, run-id: 53101270497, github-token: "${{ github.token }}"}
+      - name: Wheel tags and linked libraries
         run: |
           ls dist
-          docker run --rm -v "$PWD:/w" -w /w python:${{ matrix.python }}-alpine sh -euxc '
-            pip install -q --root-user-action=ignore --only-binary :all: --find-links dist --no-index --no-deps geoarrow-rust-core geoarrow-rust-compute
-            pip install -q --root-user-action=ignore --only-binary :all: "arro3-core>=0.4" pyproj numpy
-            pip check
-            python -c "
-          import platform, numpy as np
-          from geoarrow.rust.core import points, geometry, __version__
-          import ctypes, glob, site
-          ctypes.CDLL(glob.glob(site.getsitepackages()[0] + \"/geoarrow/rust/compute/_compute*.so\")[0])
-          p = points(np.array([[1,4],[2,5],[3,6]], dtype=float), crs=\"EPSG:4326\")
-          assert p.cast(geometry(crs=\"EPSG:4326\")).downcast(coord_type=\"interleaved\") == p
-          print(\"SMOKE OK\", platform.libc_ver(), platform.machine(), __version__, len(p))
+          for w in dist/*cp314*.whl; do mkdir -p x; unzip -qo "$w" -d x; unzip -l "$w" | grep -E "[.]so|[.]libs" || true; done
+          find x -name "*.so*" -exec readelf -d {} + | grep NEEDED | sed "s/^/NEEDED-LIB /"
+      - name: Only the wheel and its dependencies, with the Python of Alpine
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -euc '
+            apk add -q python3 uv
+            uv venv -q --python /usr/bin/python3 /v
+            uv pip install -q --python /v/bin/python --no-build --find-links dist geoarrow-rust-core
+            /v/bin/python -c "
+          import sys
+          from geoarrow.rust.core import point, __version__
+          print(\"PLAIN OK\", sys.version.split()[0], __version__, point(\"xy\", crs=\"EPSG:4326\"))
           "'
-      - name: Run the core test suite on Alpine
+      - name: lonboard, as in the issue
         if: always()
         run: |
-          docker run --rm -v "$PWD:/geoarrow-rs" -w /geoarrow-rs/python python:${{ matrix.python }}-alpine sh -euxc '
-            pip install -q --root-user-action=ignore --no-deps --no-index --find-links ../dist geoarrow-rust-core
-            # pyogrio (test-only, via geopandas) has no musl wheels: build it against the GDAL of Alpine
-            apk add -q build-base gdal gdal-dev
-            pip install -q --root-user-action=ignore --prefer-binary --only-binary "arro3-core,pyproj,numpy,pyarrow,shapely,pandas" "arro3-core>=0.5" pyproj numpy pyarrow shapely geopandas geodatasets geoarrow-types pytest
-            python -m pytest tests/core -q -ra --tb=short -p no:cacheprovider'
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} sh -euc '
+            apk add -q python3 uv
+            uv venv -q --python /usr/bin/python3 /v
+            uv pip install -q --python /v/bin/python --no-build --find-links dist lonboard
+            uv pip list --python /v/bin/python 2>/dev/null | grep -iE "lonboard|geoarrow|arro3|pyproj" | sed "s/^/PKG /"
+            /v/bin/python -c "import lonboard; print(\"LONBOARD OK\", lonboard.__version__)"'
